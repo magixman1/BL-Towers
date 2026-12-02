@@ -67,11 +67,6 @@ object ElkBledomProtocol {
         }
     }
 
-    /**
-     * Wysyła kolor RGB z opcją wzmocnienia jasności (Turbo Boost > 100%).
-     * Dla jasności 1..100% skaluje jasność sprzętową, a dla 101..150%
-     * maksymalizuje kanały RGB w kierunku bieli dla większej luminancji.
-     */
     fun color(r: Int, g: Int, b: Int, order: RgbOrder, boostPercent: Int = 100): ByteArray {
         val (br, bg, bb) = applyBrightnessBoost(r, g, b, boostPercent)
         val (c1, c2, c3) = order.remap(br, bg, bb)
@@ -89,14 +84,12 @@ object ElkBledomProtocol {
         if (brightnessPercent <= 100) {
             return Triple(rr, gg, bb)
         }
-        // Tryb Turbo (101% - 150%): podbicie składowych do maksymalnego wysterowania diod
         val factor = ((brightnessPercent - 100) / 50f).coerceIn(0f, 1f)
         val maxChannel = maxOf(rr, gg, bb)
         if (maxChannel == 0) {
             val whiteLift = (255 * factor).roundToInt()
             return Triple(whiteLift, whiteLift, whiteLift)
         }
-        // Najpierw normalizacja do pełnej mocy (255), potem domieszka białych subpikseli
         val scale = 255f / maxChannel.toFloat()
         val normR = (rr * scale).coerceAtMost(255f)
         val normG = (gg * scale).coerceAtMost(255f)
@@ -109,15 +102,10 @@ object ElkBledomProtocol {
         return Triple(outR, outG, outB)
     }
 
-    /**
-     * Sterownik ELK-BLEDOM przyjmuje wartość 0x00..0x64 (0..100%)
-     * lub rozszerzone wartości 0x64..0xFF w niektórych rewizjach firmware.
-     */
     fun brightness(percent: Int): ByteArray {
         val hwLevel = if (percent <= 100) {
             percent.coerceIn(1, 100)
         } else {
-            // Mapowanie 101..150% na 100..255 (0x64..0xFF) dla kontrolerów obsługujących pełny zakres bajtu
             val extra = ((percent - 100) / 50f * 155f).roundToInt()
             (100 + extra).coerceIn(100, 255)
         }

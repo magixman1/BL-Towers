@@ -3,10 +3,14 @@ package com.lighttowers.ble
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,8 +51,10 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -101,6 +107,9 @@ import com.lighttowers.ble.ble.ElkBledomProtocol
 import com.lighttowers.ble.ble.RgbOrder
 import com.lighttowers.ble.ble.SavedBarDevice
 import com.lighttowers.ble.ble.ScannedBarDevice
+import com.lighttowers.ble.ble.SharedLightState
+import com.lighttowers.ble.ble.WebhookLogEntry
+import com.lighttowers.ble.webhook.WebhookService
 
 private val AppDarkColors = darkColorScheme(
     primary = Color(0xFF60A5FA),
@@ -141,28 +150,41 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
     val lastHex by vm.lastHexPacket.collectAsState()
     val statusMsg by vm.statusMessage.collectAsState()
 
+    val webhookEnabled by vm.webhookEnabled.collectAsState()
+    val webhookRunning by vm.webhookRunning.collectAsState()
+    val webhookPort by vm.webhookPort.collectAsState()
+    val webhookToken by vm.webhookToken.collectAsState()
+    val webhookLogs by vm.webhookLogs.collectAsState()
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var pendingActionAfterBt by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT
-            )
+        buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
+
+    fun hasBlePermissions(): Boolean {
+        val blePerms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        return blePerms.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
     }
 
-    fun hasAllPermissions(): Boolean = requiredPermissions.all {
-        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-    }
-
-    // Launcher systemowego okna włączania Bluetooth (ACTION_REQUEST_ENABLE)
     val enableBluetoothLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -173,11 +195,10 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
         }
     }
 
-    // Launcher uprawnień Bluetooth (BLUETOOTH_SCAN, BLUETOOTH_CONNECT, LOCATION)
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        if (grants.values.all { it }) {
+    ) {
+        if (hasBlePermissions()) {
             if (!vm.refreshBluetoothState()) {
                 enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } else {
@@ -188,7 +209,7 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
     }
 
     fun runWithBluetoothReady(action: () -> Unit) {
-        if (!hasAllPermissions()) {
+        if (!hasBlePermissions()) {
             pendingActionAfterBt = action
             permissionLauncher.launch(requiredPermissions)
             return
@@ -201,9 +222,11 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
         action()
     }
 
-    // Przy starcie aplikacji: sprawdź uprawnienia/Bluetooth i połącz z zapisanymi barami
     LaunchedEffect(Unit) {
-        if (hasAllPermissions() && vm.refreshBluetoothState()) {
+        if (webhookEnabled) {
+            WebhookService.start(context)
+        }
+        if (hasBlePermissions() && vm.refreshBluetoothState()) {
             vm.connectSavedAutoDevices()
         } else {
             runWithBluetoothReady {
@@ -219,26 +242,32 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.ColorLens, contentDescription = "Kolor") },
-                    label = { Text("Kolory") }
+                    icon = { Icon(Icons.Rounded.ColorLens, contentDescription = "Kolory") },
+                    label = { Text("Kolory", fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Efekty") },
-                    label = { Text("Efekty") }
+                    label = { Text("Efekty", fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Rounded.Tune, contentDescription = "RGB") },
-                    label = { Text("Zamiana RGB") }
+                    label = { Text("RGB", fontSize = 11.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = "BLE") },
-                    label = { Text("Bary (${connectedDevices.size})") }
+                    icon = { Icon(Icons.Rounded.Hub, contentDescription = "SmartThings") },
+                    label = { Text("Webhook", fontSize = 11.sp) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = "Bary") },
+                    label = { Text("Bary (${connectedDevices.size})", fontSize = 11.sp) }
                 )
             }
         }
@@ -254,6 +283,7 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
                 connectedCount = connectedDevices.size,
                 savedCount = savedDevices.size,
                 isBtEnabled = isBtEnabled,
+                isWebhookRunning = webhookRunning,
                 isPowerOn = uiState.isPowerOn,
                 onEnableBluetooth = { runWithBluetoothReady { vm.connectSavedAutoDevices() } },
                 onTogglePower = { vm.setPower(!uiState.isPowerOn) }
@@ -278,7 +308,25 @@ fun LightTowersApp(vm: MainViewModel = viewModel()) {
                     )
                     1 -> EffectsTab(uiState = uiState, vm = vm)
                     2 -> RgbSwapTab(uiState = uiState, lastHex = lastHex, vm = vm)
-                    3 -> DevicesTab(
+                    3 -> SmartThingsWebhookTab(
+                        localIp = vm.getLocalIpAddress(),
+                        enabled = webhookEnabled,
+                        running = webhookRunning,
+                        port = webhookPort,
+                        token = webhookToken,
+                        logs = webhookLogs,
+                        onToggleEnabled = { enable ->
+                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                permissionLauncher.launch(requiredPermissions)
+                            }
+                            vm.setWebhookEnabled(enable)
+                        },
+                        onSaveConfig = vm::updateWebhookSettings,
+                        onClearLogs = vm::clearWebhookLogs
+                    )
+                    4 -> DevicesTab(
                         isBtEnabled = isBtEnabled,
                         isScanning = isScanning,
                         statusMsg = statusMsg,
@@ -312,6 +360,7 @@ private fun TopHeader(
     connectedCount: Int,
     savedCount: Int,
     isBtEnabled: Boolean,
+    isWebhookRunning: Boolean,
     isPowerOn: Boolean,
     onEnableBluetooth: () -> Unit,
     onTogglePower: () -> Unit
@@ -322,12 +371,29 @@ private fun TopHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Light Towers BLE",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Light Towers BLE",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (isWebhookRunning) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = Color(0xFF1E3A8A),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "ST HOOK",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF93C5FD),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
             Text(
                 text = when {
                     !isBtEnabled -> "Bluetooth wyłączony"
@@ -335,7 +401,7 @@ private fun TopHeader(
                     savedCount > 0 -> "Zapisane bary: $savedCount (rozłączone)"
                     else -> "Brak połączonych barów"
                 },
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 color = when {
                     !isBtEnabled -> Color(0xFFF87171)
                     connectedCount > 0 -> Color(0xFF4ADE80)
@@ -372,6 +438,227 @@ private fun TopHeader(
     }
 }
 
+@Composable
+private fun SmartThingsWebhookTab(
+    localIp: String,
+    enabled: Boolean,
+    running: Boolean,
+    port: Int,
+    token: String,
+    logs: List<WebhookLogEntry>,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSaveConfig: (Int, String) -> Unit,
+    onClearLogs: () -> Unit
+) {
+    val context = LocalContext.current
+    var portText by remember(port) { mutableStateOf(port.toString()) }
+    var tokenText by remember(token) { mutableStateOf(token) }
+
+    val baseUrl = "http://$localIp:$port"
+    val tokenSuffix = if (token.isNotEmpty()) "&token=$token" else ""
+    val tokenFirst = if (token.isNotEmpty()) "?token=$token" else ""
+
+    val sampleEndpoints = remember(baseUrl, tokenSuffix, tokenFirst) {
+        listOf(
+            "Uniwersalny POST JSON (SmartThings / HA)" to "$baseUrl/webhook$tokenFirst",
+            "Włącz oba bary (GET)" to "$baseUrl/power?state=on$tokenSuffix",
+            "Wyłącz oba bary (GET)" to "$baseUrl/power?state=off$tokenSuffix",
+            "Kolor Czerwony + 150% MAX (GET)" to "$baseUrl/color?hex=FF0000&brightness=150$tokenSuffix",
+            "Jasność 100% (GET)" to "$baseUrl/brightness?level=100$tokenSuffix",
+            "Efekt płynny 7 kolorów (GET)" to "$baseUrl/effect?id=4&speed=60$tokenSuffix"
+        )
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, "Skopiowano: $label", Toast.LENGTH_SHORT).show()
+    }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("SmartThings Webhook Server", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                text = if (running) "Aktywny: $baseUrl" else "Wyłączony (uruchom, aby odbierać komendy LAN)",
+                                fontSize = 12.sp,
+                                color = if (running) Color(0xFF4ADE80) else Color(0xFF9CA3AF)
+                            )
+                        }
+                        Switch(checked = enabled, onCheckedChange = onToggleEnabled)
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+                            label = { Text("Port HTTP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.38f)
+                        )
+                        OutlinedTextField(
+                            value = tokenText,
+                            onValueChange = { tokenText = it },
+                            label = { Text("Token (opcjonalnie)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.62f)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            val p = portText.toIntOrNull() ?: 8765
+                            onSaveConfig(p, tokenText)
+                            Toast.makeText(context, "Zapisano ustawienia webhooka", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Zapisz port i token")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Adresy Webhook do SmartThings", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Wklej poniższe URL w sterowniku SmartThings Edge (Web Requestor) lub w akcji HTTP / Home Assistant:",
+                        fontSize = 12.sp,
+                        color = Color(0xFF9CA3AF)
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    sampleEndpoints.forEach { (title, url) ->
+                        Surface(
+                            color = Color(0xFF11141C),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clickable { copyToClipboard(title, url) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF93C5FD))
+                                    Text(url, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFE5E7EB))
+                                }
+                                Icon(
+                                    Icons.Rounded.ContentCopy,
+                                    contentDescription = "Kopiuj",
+                                    tint = Color(0xFF9CA3AF),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Text("Przykładowy JSON dla metody POST /webhook:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    val jsonSample = """{"power":"on","hex":"FF2A6D","brightness":125,"target":"all"}"""
+                    Surface(
+                        color = Color(0xFF11141C),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { copyToClipboard("JSON Payload", jsonSample) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = jsonSample,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = Color(0xFF4ADE80),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopiuj", modifier = Modifier.size(18.dp), tint = Color(0xFF9CA3AF))
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Dziennik żądań (${logs.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        if (logs.isNotEmpty()) {
+                            TextButton(onClick = onClearLogs) {
+                                Text("Wyczyść")
+                            }
+                        }
+                    }
+                    if (logs.isEmpty()) {
+                        Text(
+                            "Brak odebranych wywołań webhooka. Włącz serwer powyżej i wyślij testowe żądanie ze SmartThings.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF9CA3AF)
+                        )
+                    } else {
+                        logs.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "[${item.time}] ${item.method} ${item.path}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = item.status,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = if (item.status.startsWith("2")) Color(0xFF4ADE80) else Color(0xFFF87171)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TargetSelectorRow(
@@ -401,11 +688,11 @@ private fun TargetSelectorRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ControlTab(
-    uiState: UiState,
+    uiState: SharedLightState,
     customPresets: List<CustomColorPreset>,
     vm: MainViewModel
 ) {
-    var colorModeTab by remember { mutableIntStateOf(0) } // 0 = Paleta/HSV, 1 = Biel (Kelwiny), 2 = Suwaki RGB + HEX
+    var colorModeTab by remember { mutableIntStateOf(0) }
     var showAddPresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
     var hexInput by remember(uiState.red, uiState.green, uiState.blue) {
@@ -472,7 +759,6 @@ private fun ControlTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // Podgląd barów + Pasek Jasności (1% - 150% Turbo Boost)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -560,7 +846,6 @@ private fun ControlTab(
             }
         }
 
-        // Wybór trybu personalizacji koloru
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -587,7 +872,6 @@ private fun ControlTab(
             }
         }
 
-        // Panel personalizacji zależny od wybranej zakładki
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -607,7 +891,7 @@ private fun ControlTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Nasycenie (biel <-> pełny kolor)", fontSize = 13.sp, color = Color(0xFFD1D5DB))
+                                Text("Nasycenie", fontSize = 13.sp, color = Color(0xFFD1D5DB))
                                 Text("${(uiState.saturation * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                             Slider(
@@ -624,7 +908,7 @@ private fun ControlTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("2000K (Świeca) — 9000K (Chłodny dzień)", fontSize = 12.sp, color = Color(0xFF9CA3AF))
+                                Text("2000K (Świeca) — 9000K (Chłodna)", fontSize = 12.sp, color = Color(0xFF9CA3AF))
                                 Text("${uiState.kelvin} K", fontWeight = FontWeight.Bold, color = Color(0xFFFDE68A))
                             }
                             Slider(
@@ -685,7 +969,6 @@ private fun ControlTab(
             }
         }
 
-        // Własne zapisane kolory użytkownika
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -762,7 +1045,6 @@ private fun ControlTab(
             }
         }
 
-        // Gotowa paleta 12 kolorów
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -901,7 +1183,7 @@ private fun RgbSliderRow(
 }
 
 @Composable
-private fun EffectsTab(uiState: UiState, vm: MainViewModel) {
+private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
@@ -947,7 +1229,7 @@ private fun EffectsTab(uiState: UiState, vm: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(effect.name, fontWeight = FontWeight.Medium)
+                    Text("${effect.id}. ${effect.name}", fontWeight = FontWeight.Medium)
                     Text(
                         text = "0x%02X".format(effect.code),
                         fontFamily = FontFamily.Monospace,
@@ -961,7 +1243,7 @@ private fun EffectsTab(uiState: UiState, vm: MainViewModel) {
 }
 
 @Composable
-private fun RgbSwapTab(uiState: UiState, lastHex: String, vm: MainViewModel) {
+private fun RgbSwapTab(uiState: SharedLightState, lastHex: String, vm: MainViewModel) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
@@ -1118,7 +1400,6 @@ private fun DevicesTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // Karta stanu Bluetooth i skanowania
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1169,7 +1450,6 @@ private fun DevicesTab(
             }
         }
 
-        // Połączone bary
         if (connectedDevices.isNotEmpty()) {
             item {
                 Text(
@@ -1217,7 +1497,6 @@ private fun DevicesTab(
             }
         }
 
-        // Zapisane urządzenia (pamięć trwała)
         item {
             Text(
                 "Zapisane urządzenia (${savedDevices.size})",
@@ -1287,7 +1566,6 @@ private fun DevicesTab(
             }
         }
 
-        // Nowe urządzenia ze skanera
         item {
             Text(
                 "Wykryte w pobliżu (${visibleScanned.size})",
