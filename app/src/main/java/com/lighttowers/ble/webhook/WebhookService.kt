@@ -281,7 +281,8 @@ class WebhookService : Service() {
                     return "404 Not Found" to """{"ok":false,"error":"Unknown effect id"}"""
                 }
                 if (speed != null) {
-                    controller.setSpeed(speed, resolvedTarget)
+                    controller.setSpeed(speed, forceImmediate = true, overrideTarget = resolvedTarget)
+
                 }
                 return "200 OK" to """{"ok":true,"effect":$id}"""
             }
