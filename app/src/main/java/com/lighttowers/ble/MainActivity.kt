@@ -1204,6 +1204,7 @@ private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
                     Slider(
                         value = uiState.speed.toFloat(),
                         onValueChange = { vm.setSpeed(it.toInt()) },
+                        onValueChangeFinished = { vm.setSpeed(uiState.speed, forceImmediate = true) },
                         valueRange = 1f..100f
                     )
                 }
