@@ -148,6 +148,7 @@ class LightTowersController private constructor(private val appContext: Context)
     private var scanStopRunnable: Runnable? = null
     private var lastColorSendMs = 0L
     private var lastBrightnessSendMs = 0L
+    private var lastSpeedSendMs = 0L
 
     init {
         loadSavedDevices()
@@ -454,10 +455,19 @@ class LightTowersController private constructor(private val appContext: Context)
         return true
     }
 
-    fun setSpeed(percent: Int, overrideTarget: String? = _state.value.selectedTargetAddress) {
-        val value = percent.coerceIn(0, 100)
+    fun setSpeed(
+        percent: Int,
+        forceImmediate: Boolean = false,
+        overrideTarget: String? = _state.value.selectedTargetAddress
+    ) {
+        val value = percent.coerceIn(1, 100)
         _state.update { it.copy(speed = value) }
-        sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value))
+
+        val now = System.currentTimeMillis()
+        if (forceImmediate || now - lastSpeedSendMs >= 60L) {
+            lastSpeedSendMs = now
+            sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value))
+        }
     }
 
     fun setRgbOrder(order: RgbOrder) {
