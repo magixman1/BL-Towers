@@ -1209,7 +1209,7 @@ private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Format komendy prędkości (testuj 1–4):",
+                        text = "Format komendy prędkości (testuj F5–F8):",
                         fontSize = 12.sp,
                         color = Color(0xFF9CA3AF)
                     )
@@ -1218,12 +1218,7 @@ private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(
-                            1 to "F1",
-                            2 to "F2",
-                            3 to "F3",
-                            4 to "F4"
-                        ).forEach { (fmt, label) ->
+                        listOf(5 to "F5", 6 to "F6", 7 to "F7", 8 to "F8").forEach { (fmt, label) ->
                             FilterChip(
                                 selected = uiState.speedFormat == fmt,
                                 onClick = { vm.setSpeedFormat(fmt) },
@@ -1234,9 +1229,10 @@ private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
                     }
                     Spacer(Modifier.height(4.dp))
                     val fmtHint = when (uiState.speedFormat) {
-                        2 -> "F2: Odwrócona prędkość (100 - %)"
-                        3 -> "F3: Bajt 5 = 0x03"
-                        4 -> "F4: Nagłówek 0x04 0x02 + FF FF FF"
+                        5 -> "F5: Prędkość w komendzie efektu (0x03)"
+                        6 -> "F6: Odwrócona prędkość w 0x03 (100 - %)"
+                        7 -> "F7: Nagłówek 0x04 0x02 (bez FF)"
+                        8 -> "F8: Skala 0x00..0xFF (0..255)"
                         else -> "F1: Standard ELK-BLEDOM (0x00 0x02)"
                     }
                     Text(fmtHint, fontSize = 11.sp, color = Color(0xFF60A5FA))
