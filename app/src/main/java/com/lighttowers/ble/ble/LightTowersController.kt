@@ -74,6 +74,7 @@ data class SharedLightState(
     val kelvin: Int = 4000,
     val brightness: Int = 100,
     val speed: Int = 60,
+    val speedFormat: Int = 1,
     val activeEffectId: Int? = null,
     val globalRgbOrder: RgbOrder = RgbOrder.RGB,
     val showAllBleDevices: Boolean = false
@@ -154,6 +155,7 @@ class LightTowersController private constructor(private val appContext: Context)
         loadSavedDevices()
         loadCustomPresets()
         refreshBluetoothState()
+        _state.update { it.copy(speedFormat = prefs.getInt("speed_format", 1)) }
     }
 
     fun refreshBluetoothState(): Boolean {
@@ -455,6 +457,14 @@ class LightTowersController private constructor(private val appContext: Context)
         return true
     }
 
+    fun setSpeedFormat(format: Int) {
+        val f = format.coerceIn(1, 4)
+        prefs.edit().putInt("speed_format", f).apply()
+        _state.update { it.copy(speedFormat = f) }
+        val s = _state.value
+        sendRaw(s.selectedTargetAddress, ElkBledomProtocol.effectSpeed(s.speed, f))
+    }
+
     fun setSpeed(
         percent: Int,
         forceImmediate: Boolean = false,
@@ -466,7 +476,8 @@ class LightTowersController private constructor(private val appContext: Context)
         val now = System.currentTimeMillis()
         if (forceImmediate || now - lastSpeedSendMs >= 60L) {
             lastSpeedSendMs = now
-            sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value))
+            val format = _state.value.speedFormat
+            sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value, format))
         }
     }
 

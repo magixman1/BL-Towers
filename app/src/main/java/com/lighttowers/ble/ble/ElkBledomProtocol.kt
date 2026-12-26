@@ -122,12 +122,26 @@ object ElkBledomProtocol {
         )
     }
 
-    fun effectSpeed(percent: Int): ByteArray {
-        val speed = percent.coerceIn(0, 100).toByte()
-        return byteArrayOf(
-            0x7E.toByte(), 0x00, 0x02, speed,
-            0x00, 0x00, 0x00, 0x00, 0xEF.toByte()
-        )
+    fun effectSpeed(percent: Int, format: Int = 1): ByteArray {
+        val speed = percent.coerceIn(1, 100)
+        return when (format) {
+            2 -> byteArrayOf(
+                0x7E.toByte(), 0x00, 0x02, (100 - speed).toByte(),
+                0x00, 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+            3 -> byteArrayOf(
+                0x7E.toByte(), 0x00, 0x02, speed.toByte(),
+                0x03, 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+            4 -> byteArrayOf(
+                0x7E.toByte(), 0x04, 0x02, speed.toByte(),
+                0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()
+            )
+            else -> byteArrayOf(
+                0x7E.toByte(), 0x00, 0x02, speed.toByte(),
+                0x00, 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+        }
     }
 
     fun kelvinToRgb(kelvin: Int): Triple<Int, Int, Int> {
