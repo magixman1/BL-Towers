@@ -1207,6 +1207,39 @@ private fun EffectsTab(uiState: SharedLightState, vm: MainViewModel) {
                         onValueChangeFinished = { vm.setSpeed(uiState.speed, forceImmediate = true) },
                         valueRange = 1f..100f
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Format komendy prędkości (testuj 1–4):",
+                        fontSize = 12.sp,
+                        color = Color(0xFF9CA3AF)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            1 to "F1",
+                            2 to "F2",
+                            3 to "F3",
+                            4 to "F4"
+                        ).forEach { (fmt, label) ->
+                            FilterChip(
+                                selected = uiState.speedFormat == fmt,
+                                onClick = { vm.setSpeedFormat(fmt) },
+                                label = { Text(label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    val fmtHint = when (uiState.speedFormat) {
+                        2 -> "F2: Odwrócona prędkość (100 - %)"
+                        3 -> "F3: Bajt 5 = 0x03"
+                        4 -> "F4: Nagłówek 0x04 0x02 + FF FF FF"
+                        else -> "F1: Standard ELK-BLEDOM (0x00 0x02)"
+                    }
+                    Text(fmtHint, fontSize = 11.sp, color = Color(0xFF60A5FA))
                 }
             }
         }

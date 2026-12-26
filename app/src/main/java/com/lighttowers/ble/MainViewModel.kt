@@ -61,6 +61,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setEffect(effect: LedEffect) = controller.setEffect(effect)
     fun setSpeed(percent: Int, forceImmediate: Boolean = false) =
         controller.setSpeed(percent, forceImmediate)
+    fun setSpeedFormat(format: Int) = controller.setSpeedFormat(format)
     fun setRgbOrder(order: RgbOrder) = controller.setRgbOrder(order)
 
     fun setWebhookEnabled(enabled: Boolean) {
