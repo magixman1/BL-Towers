@@ -458,11 +458,12 @@ class LightTowersController private constructor(private val appContext: Context)
     }
 
     fun setSpeedFormat(format: Int) {
-        val f = format.coerceIn(1, 4)
+        val f = format.coerceIn(1, 8)
         prefs.edit().putInt("speed_format", f).apply()
         _state.update { it.copy(speedFormat = f) }
         val s = _state.value
-        sendRaw(s.selectedTargetAddress, ElkBledomProtocol.effectSpeed(s.speed, f))
+        val effCode = ElkBledomProtocol.EFFECTS.firstOrNull { it.id == s.activeEffectId }?.code
+        sendRaw(s.selectedTargetAddress, ElkBledomProtocol.effectSpeed(s.speed, f, effCode))
     }
 
     fun setSpeed(
@@ -476,8 +477,9 @@ class LightTowersController private constructor(private val appContext: Context)
         val now = System.currentTimeMillis()
         if (forceImmediate || now - lastSpeedSendMs >= 60L) {
             lastSpeedSendMs = now
-            val format = _state.value.speedFormat
-            sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value, format))
+            val s = _state.value
+            val effCode = ElkBledomProtocol.EFFECTS.firstOrNull { it.id == s.activeEffectId }?.code
+            sendRaw(overrideTarget, ElkBledomProtocol.effectSpeed(value, s.speedFormat, effCode))
         }
     }
 

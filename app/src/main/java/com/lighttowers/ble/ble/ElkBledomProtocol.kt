@@ -115,14 +115,27 @@ object ElkBledomProtocol {
         )
     }
 
-    fun effect(effectCode: Byte): ByteArray {
-        return byteArrayOf(
-            0x7E.toByte(), 0x00, 0x03, effectCode,
-            0x03, 0x00, 0x00, 0x00, 0xEF.toByte()
-        )
+    fun effect(effectCode: Byte, speedPercent: Int = 60, format: Int = 1): ByteArray {
+        val speed = speedPercent.coerceIn(1, 100)
+        return when (format) {
+            5 -> byteArrayOf(
+                // Speed embedded in byte 4 (5th byte) of the 0x03 effect command
+                0x7E.toByte(), 0x00, 0x03, effectCode,
+                speed.toByte(), 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+            6 -> byteArrayOf(
+                // Inverted speed (100 - %) embedded in the 0x03 effect command
+                0x7E.toByte(), 0x00, 0x03, effectCode,
+                (100 - speed).toByte(), 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+            else -> byteArrayOf(
+                0x7E.toByte(), 0x00, 0x03, effectCode,
+                0x03, 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+        }
     }
 
-    fun effectSpeed(percent: Int, format: Int = 1): ByteArray {
+    fun effectSpeed(percent: Int, format: Int = 1, activeEffectCode: Byte? = null): ByteArray {
         val speed = percent.coerceIn(1, 100)
         return when (format) {
             2 -> byteArrayOf(
@@ -136,6 +149,18 @@ object ElkBledomProtocol {
             4 -> byteArrayOf(
                 0x7E.toByte(), 0x04, 0x02, speed.toByte(),
                 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00, 0xEF.toByte()
+            )
+            5 -> effect(activeEffectCode ?: 0x8A.toByte(), speed, format = 5)
+            6 -> effect(activeEffectCode ?: 0x8A.toByte(), speed, format = 6)
+            7 -> byteArrayOf(
+                // ELK-BLEDOM variant: 0x02 with length byte 0x04 and speed in byte 3
+                0x7E.toByte(), 0x04, 0x02, speed.toByte(),
+                0x00, 0x00, 0x00, 0x00, 0xEF.toByte()
+            )
+            8 -> byteArrayOf(
+                // 0x02 with speed scaled 0..255 (0x00..0xFF)
+                0x7E.toByte(), 0x00, 0x02, ((speed * 255) / 100).toByte(),
+                0x00, 0x00, 0x00, 0x00, 0xEF.toByte()
             )
             else -> byteArrayOf(
                 0x7E.toByte(), 0x00, 0x02, speed.toByte(),
